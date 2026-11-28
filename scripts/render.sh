@@ -7,6 +7,26 @@ OUTDIR="/sdcard/Movies/NovaEditor"
 MAX_POLLS="${MAX_POLLS:-300}"      # ~10-20s each => ~50 min wait for export
 mkdir -p output debug
 N=0
+LINKS=output/links.txt
+: > "$LINKS"
+
+gh_up() {   # gh_up <file> -> GitHub repo ki debug-shots branch pe upload, link print karta hai
+  [ -z "${GH_TOKEN:-}" ] && return 1
+  local f="$1" path code
+  path="shots/${RUN_TAG:-0}/$(basename "$f")"
+  python3 - "$f" "$path" <<'PY'
+import sys, base64, json
+f, path = sys.argv[1], sys.argv[2]
+body = {"message": "shot " + path, "branch": "debug-shots",
+        "content": base64.b64encode(open(f, 'rb').read()).decode()}
+json.dump(body, open('/tmp/gh_body.json', 'w'))
+PY
+  code=$(curl -sS -o /tmp/gh_resp.json -w '%{http_code}' -X PUT \
+    -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+    --data @/tmp/gh_body.json "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/$path")
+  [ "$code" = "201" ] || { echo "shot upload fail ($code): $(head -c 150 /tmp/gh_resp.json)" >&2; return 1; }
+  echo "https://github.com/$GITHUB_REPOSITORY/blob/debug-shots/$path"
+}
 progress() {   # ui.xml se "Frame X of Y" padh ke bar banata hai
 python3 - <<'PY'
 import re
@@ -31,6 +51,7 @@ ui()   { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sd
 shot() {
   N=$((N+1)); local p; p="debug/$(printf %02d $N)_$1"
   adb exec-out screencap -p > "$p.png" 2>/dev/null; ui; cp ui.xml "$p.xml" 2>/dev/null
+  local L; if L=$(gh_up "$p.png"); then echo "[SS $1] $L"; echo "$1 $L" >> "$LINKS"; gh_up "$p.xml" >/dev/null 2>&1; fi
   return 0
 }
 tap_xy() { adb shell input tap "$1" "$2"; }
@@ -77,7 +98,7 @@ tap_text() {   # tap_text "text" [tries]
   return 1
 }
 has_text() { ui; find_xy "$1" >/dev/null; }
-wait_editor() { for _ in $(seq 1 "${1:-30}"); do dismiss; has_text "AE scripts" && return 0; sleep 3; done; return 1; }
+wait_editor() { for _ in $(seq 1 "${1:-30}"); do dismiss; has_text "Export and layer actions" && return 0; sleep 3; done; return 1; }
 
 open_via_picker() {
   dismiss
@@ -123,7 +144,7 @@ fi
 sleep "${LOAD_WAIT:-25}"; dismiss; shot editor
 
 # ---------- export ----------
-tap_text "More options" 2 || tap_xy 665 138; sleep 2; shot menu     # 3-dot menu
+tap_text "Export and layer actions" 3 || tap_xy 679 137; sleep 2; shot menu     # 3-dot menu
 tap_text "Export video" 5 || tap_xy 342 515
 sleep 4; shot export_screen
 LAST=1 EXACT=1 tap_text "Export" 3 || tap_xy 555 1500    # Export button (sabse neeche wala)
