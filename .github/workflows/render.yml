@@ -1,0 +1,87 @@
+name: Nova Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "Latest Nova APK direct link (Drive / direct URL)"
+        required: true
+      nova_url:
+        description: "Project .nova direct link (Drive / direct URL)"
+        required: true
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download APK + project
+        env:
+          APK_URL: ${{ inputs.apk_url }}
+          NOVA_URL: ${{ inputs.nova_url }}
+        run: |
+          mkdir -p assets
+          dl() {
+            case "$1" in
+              *drive.google.com*|*docs.google.com*)
+                pip install -q gdown && gdown --fuzzy "$1" -O "$2" ;;
+              *) curl -L --fail --retry 3 -o "$2" "$1" ;;
+            esac
+          }
+          dl "$APK_URL" assets/nova.apk
+          dl "$NOVA_URL" assets/edit.nova
+          ls -lh assets
+          unzip -tq assets/nova.apk  >/dev/null || { echo "APK link galat (HTML page aaya?)"; exit 1; }
+          unzip -tq assets/edit.nova >/dev/null || { echo ".nova link galat (HTML page aaya?)"; exit 1; }
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Emulator + render
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 8G
+          disable-animations: true
+          script: bash scripts/render.sh
+
+      - name: Upload video
+        id: up
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-video
+          path: output/*.mp4
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 7
+
+      - name: Upload debug screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug
+          path: debug/
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Output link
+        if: always()
+        env:
+          VIDEO_URL: ${{ steps.up.outputs.artifact-url }}
+        run: |
+          if [ -n "$VIDEO_URL" ]; then
+            echo "### Video: $VIDEO_URL" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Video nahi bana. Artifact 'debug' me screenshots dekho." >> "$GITHUB_STEP_SUMMARY"
+          fi
