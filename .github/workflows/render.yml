@@ -44,8 +44,6 @@ jobs:
 
       - name: Emulator + render
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          PIXELDRAIN_KEY: ${{ secrets.PIXELDRAIN_KEY }}
         with:
           api-level: 34
           target: google_apis
@@ -82,10 +80,6 @@ jobs:
         env:
           VIDEO_URL: ${{ steps.up.outputs.artifact-url }}
         run: |
-          if [ -f output/links.txt ]; then
-            echo "### Pixeldrain links" >> "$GITHUB_STEP_SUMMARY"
-            sed 's/^/- /' output/links.txt >> "$GITHUB_STEP_SUMMARY"
-          fi
           if [ -n "$VIDEO_URL" ]; then
             echo "### Video: $VIDEO_URL" >> "$GITHUB_STEP_SUMMARY"
           else
