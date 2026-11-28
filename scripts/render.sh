@@ -113,7 +113,6 @@ open_via_picker() {
 # ---------- setup ----------
 [ -n "${PIXELDRAIN_KEY:-}" ] && echo "pixeldrain upload: ON" || echo "pixeldrain upload: OFF (secret nahi mila)"
 adb wait-for-device
-adb shell settings put global hide_error_dialogs 1      # ANR/crash dialog hide
 adb shell wm size 720x1600
 adb shell wm density "${DENSITY:-320}"
 adb install -r -g assets/nova.apk || { echo "APK install fail"; exit 1; }
@@ -151,7 +150,7 @@ FOUND=""
 for i in $(seq 1 "$MAX_POLLS"); do
   F=$(adb shell "ls -t $OUTDIR 2>/dev/null" | tr -d '\r' | grep -i '\.mp4$' | head -1)
   if [ $((i % 3)) -eq 0 ]; then
-    ui
+    dismiss
     echo "[$(date +%T)] t=${SECONDS}s poll $i/$MAX_POLLS $(progress) file=${F:-none}"
   fi
   if [ -n "$F" ]; then
@@ -169,3 +168,4 @@ adb pull "$OUTDIR/$FOUND" output/ && ls -lh output
 for f in output/*.mp4; do
   if V=$(pd_up "$f"); then echo "VIDEO: $V"; echo "VIDEO $V" >> "$LINKS"; else echo "video pixeldrain pe upload nahi hua (artifact me milega)"; fi
 done
+
