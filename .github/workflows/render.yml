@@ -26,7 +26,7 @@ jobs:
           dl() {
             case "$1" in
               *drive.google.com*|*docs.google.com*)
-                pip install -q gdown && gdown --fuzzy "$1" -O "$2" ;;
+                pip install -q gdown && gdown "$1" -O "$2" ;;
               *) curl -L --fail --retry 3 -o "$2" "$1" ;;
             esac
           }
