@@ -7,24 +7,6 @@ OUTDIR="/sdcard/Movies/NovaEditor"
 MAX_POLLS="${MAX_POLLS:-300}"      # ~10-20s each => ~50 min wait for export
 mkdir -p output debug
 N=0
-LINKS=output/links.txt
-: > "$LINKS"
-
-pd_up() {   # pd_up <file>  -> link print karta hai
-  [ -z "${PIXELDRAIN_KEY:-}" ] && return 1
-  local f="$1" name enc resp id
-  name="$(date +%H%M%S)_$(basename "$f")"
-  enc=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$name")
-  resp=$(curl -sS --retry 3 --max-time 1800 -u ":$PIXELDRAIN_KEY" -T "$f" "https://pixeldrain.com/api/file/$enc")
-  id=$(printf '%s' "$resp" | python3 -c 'import sys,json
-try:
-    d=json.load(sys.stdin); print(d.get("id","") if d.get("success") else "")
-except Exception:
-    print("")')
-  [ -n "$id" ] || { echo "pixeldrain upload fail: ${resp:0:200}" >&2; return 1; }
-  echo "https://pixeldrain.com/u/$id"
-}
-
 progress() {   # ui.xml se "Frame X of Y" padh ke bar banata hai
 python3 - <<'PY'
 import re
@@ -49,12 +31,11 @@ ui()   { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sd
 shot() {
   N=$((N+1)); local p; p="debug/$(printf %02d $N)_$1"
   adb exec-out screencap -p > "$p.png" 2>/dev/null; ui; cp ui.xml "$p.xml" 2>/dev/null
-  local L; if L=$(pd_up "$p.png"); then echo "[SS $1] $L"; echo "SS_$1 $L" >> "$LINKS"; fi
   return 0
 }
 tap_xy() { adb shell input tap "$1" "$2"; }
 
-find_xy() {   # EXACT=1 => poora text match, warna substring
+find_xy() {   # EXACT=1 => poora text match; LAST=1 => sabse neeche wala match
 python3 - "$1" <<'PY'
 import sys, os, re, xml.etree.ElementTree as ET
 t = sys.argv[1].lower()
@@ -63,6 +44,7 @@ try:
     root = ET.parse('ui.xml').getroot()
 except Exception:
     sys.exit(1)
+hits = []
 for n in root.iter('node'):
     tx = n.get('text', '').strip().lower()
     cd = n.get('content-desc', '').strip().lower()
@@ -70,9 +52,11 @@ for n in root.iter('node'):
     ok = (t in (tx, cd)) if exact else (t in (tx + ' ' + cd))
     if ok and b:
         a = list(map(int, re.findall(r'\d+', b)))
-        print((a[0] + a[2]) // 2, (a[1] + a[3]) // 2)
-        sys.exit(0)
-sys.exit(1)
+        hits.append(((a[0] + a[2]) // 2, (a[1] + a[3]) // 2))
+if not hits:
+    sys.exit(1)
+h = max(hits, key=lambda p: p[1]) if os.environ.get('LAST') == '1' else hits[0]
+print(h[0], h[1])
 PY
 }
 
@@ -97,10 +81,11 @@ wait_editor() { for _ in $(seq 1 "${1:-30}"); do dismiss; has_text "AE scripts" 
 
 open_via_picker() {
   dismiss
-  tap_xy 210 1415; sleep 2                 # bottom nav: Projects
-  tap_xy 380 287;  sleep 2                 # import icon
-  shot import_menu
-  tap_text "Nova package" 5 || tap_xy 410 386
+  EXACT=1 tap_text "Projects" 3 || tap_xy 216 1471      # bottom nav / Projects card
+  sleep 3; shot projects_screen
+  tap_text "import" 2 || tap_xy 380 320                  # import icon (top, next to New project)
+  sleep 2; shot import_menu
+  tap_text "Nova package" 5 || tap_xy 410 420
   sleep 3; shot picker
   if has_text "Complete action using"; then tap_text "Files" 3; sleep 2; fi
   tap_text "edit.nova" 3 && return 0
@@ -111,7 +96,6 @@ open_via_picker() {
 }
 
 # ---------- setup ----------
-[ -n "${PIXELDRAIN_KEY:-}" ] && echo "pixeldrain upload: ON" || echo "pixeldrain upload: OFF (secret nahi mila)"
 adb wait-for-device
 adb shell wm size 720x1600
 adb shell wm density "${DENSITY:-320}"
@@ -139,10 +123,10 @@ fi
 sleep "${LOAD_WAIT:-25}"; dismiss; shot editor
 
 # ---------- export ----------
-tap_xy 665 105; sleep 2; shot menu                       # 3-dot menu
-tap_text "Export video" 5 || tap_xy 342 482
+tap_text "More options" 2 || tap_xy 665 138; sleep 2; shot menu     # 3-dot menu
+tap_text "Export video" 5 || tap_xy 342 515
 sleep 4; shot export_screen
-tap_xy 555 1386                                          # Export button
+LAST=1 EXACT=1 tap_text "Export" 3 || tap_xy 555 1500    # Export button (sabse neeche wala)
 sleep 6; shot export_started
 
 # ---------- wait for output ----------
@@ -165,7 +149,3 @@ done
 
 if [ -z "$FOUND" ]; then shot timeout; echo "render output nahi mila"; exit 1; fi
 adb pull "$OUTDIR/$FOUND" output/ && ls -lh output
-for f in output/*.mp4; do
-  if V=$(pd_up "$f"); then echo "VIDEO: $V"; echo "VIDEO $V" >> "$LINKS"; else echo "video pixeldrain pe upload nahi hua (artifact me milega)"; fi
-done
-
